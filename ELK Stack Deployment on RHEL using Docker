@@ -1,0 +1,86 @@
+          ELK Architecture Diagram
+                      +-----------------------------+
+                      |        RHEL 10 HOST         |
+                      |     (Docker Installed)      |
+                      +-----------------------------+
+                                   |
+                                   |
+                          Docker Network: elastic
+                                   |
+        ------------------------------------------------------------------
+        |                           |                                  |
+        |                           |                                  |
++---------------+        +-------------------+              +-------------------+
+|   es01        |        |     es02          |              |    es03 (optional)|
+| (Master Node) |        | (Data Node)       |              |   (Data Node)     |
+| Elasticsearch |        | Elasticsearch     |              |   Elasticsearch   |
+| Port: 9200    |        |                   |              |                   |
++---------------+        +-------------------+              +-------------------+
+        |                           |                                  |
+        -----------------------------                                  |
+                     |                                                |
+                     |                                                |
+            +--------------------+                          +--------------------+
+            |      Kibana        |                          |  Other Tools /     |
+            |   Port: 5601       |                          |   Future Nodes     |
+            +--------------------+                          +--------------------+
+
+        All containers communicate through the internal Docker network
+                           elastic (bridge network)
+
+
+1. Install Docker on RHEL 10
+
+sudo dnf -y install dnf-plugins-core
+sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+sudo dnf install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+
+2. Download Elasticsearch & Kibana Images
+docker pull docker.elastic.co/elasticsearch/elasticsearch-wolfi:9.2.2
+docker pull docker.elastic.co/elasticsearch/elasticsearch:9.2.2
+3. Create a network
+docker network create elastic
+4.Start an Elasticsearch container
+docker run --name es01 --net elastic -p 9200:9200 -dit -m 1GB docker.elastic.co/elasticsearch/elasticsearch:9.2.2
+5.Copy the http_ca.crt SSL certificate from the container to your local machine.
+cmd - docker cp es01:/usr/share/elasticsearch/config/certs/http_ca.crt .
+6. Generated elastic password and enrollment toke
+docker exec -it es01 /usr/share/elasticsearch/bin/elasticsearch-reset-password -u elastic
+7. store the elastic password as an environment variable in your shell. Example:
+export ELASTIC_PASSWORD="your_password"
+8.Call the cat nodes API to verify the node was added to the cluster.
+      curl --cacert http_ca.crt -u elastic:$ELASTIC_PASSWORD https://localhost:9200/_cat/nodes
+      curl --cacert http_ca.crt -u elastic:$ELASTIC_PASSWORD https://localhost:9200/_cat/
+      curl --cacert http_ca.crt -u elastic:$ELASTIC_PASSWORD https://localhost:9200/
+
+Now Add more nodes
+9.Use an existing node to generate a enrollment token for the new node.
+docker exec -it es01 /usr/share/elasticsearch/bin/elasticsearch-create-enrollment-token -s node
+10.store the elastic password as an environment variable in your shell. Example:
+ export ENROLLMENT_TOKEN="ENROLLMENT_TOKEN"
+11. Start a new Elasticsearch container. Include the enrollment token as an environment variable.
+docker run -e ENROLLMENT_TOKEN="<token>" --name es02 --net elastic -it -m 1GB docker.elastic.co/elasticsearch/elasticsearch:9.2.2
+12. Call the cat nodes API to verify the node was added to the cluster.
+curl --cacert http_ca.crt -u elastic:$ELASTIC_PASSWORD https://localhost:9200/_cat/nodes
+
+Now Run Kibana
+13. Pull the Kibana Docker image.
+docker pull docker.elastic.co/kibana/kibana:9.2.2
+14. Genrating Enrollmetn Token For Kibana
+docker exec -it es01 /usr/share/elasticsearch/bin/elasticsearch-create-enrollment-token -s kibana
+15. Start a Kibana container.
+docker run --name kib01 -dit --net elastic -p 5601:5601 docker.elastic.co/kibana/kibana:9.2.2
+
+
+Some Docker Commands You should Know 
+1. docker logs <Conatiner Name> = Show the Logs of of node container
+2. docker logs -f <Container Name> =  Show the Logs of of node container without Disturbance
+3. docker ps -a = show all running and dead container
+4. docker rm -f $(docker ps -a -q) =  Delete the all running and dead conatiner dont run this cmd if you dont know about it
+5. docker newtwork = show the all network
+6. docker images = show all docker images
+7. systemctl start docker = start the docker ingine
+8. systemctl status dockerr = status of docker ingine
+
+
